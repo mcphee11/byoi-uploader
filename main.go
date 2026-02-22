@@ -68,14 +68,14 @@ func main() {
 		fmt.Println("Conversation created successfully")
 	}
 
-	err = encryptFile(keyID, pubKeyPEM, "recording.opus", "recording.opus.bin")
+	encryptedRecordingBytes, err := encryptFile(keyID, pubKeyPEM, "recording.opus") // TODO: replace with actual recording file path
 	if err != nil {
 		fmt.Printf("Error encrypting file: %v\n", err)
 	} else {
 		fmt.Printf("File encrypted successfully, output fileName: %s \n", "recording.opus.bin")
 	}
 
-	metaDataErr := createMetaDataFile(conversationID, communicationID, fileName, "VOICE", "audio/opus", 2, startTimeString)
+	metaDataBytes, metaDataErr := createMetaDataFile(conversationID, communicationID, fileName, "VOICE", "audio/opus", 2, startTimeString)
 	if metaDataErr != nil {
 		fmt.Printf("Error creating metadata file: %v\n", metaDataErr)
 	} else {
@@ -86,11 +86,10 @@ func main() {
 	if err != nil {
 		fmt.Printf("Error getting upload URL: %v\n", err)
 	} else {
-		fmt.Printf("Upload URL: %s\n", url)
+		fmt.Println("Upload URL recieved")
 	}
 
-	files := []string{"recording.opus.bin", "metadata.json"}
-	err = createZipAndUpload(url, headers, files)
+	err = createZipAndUpload(url, headers, encryptedRecordingBytes, metaDataBytes)
 	if err != nil {
 		fmt.Printf("Error creating zip and uploading: %v\n", err)
 	} else {
@@ -98,7 +97,7 @@ func main() {
 	}
 }
 
-func encryptFile(keyID, pubKeyPEM, inputFile, outputFile string) (err error) {
+func encryptFile(keyID, pubKeyPEM, inputFile string) (encryptedRecordingBytes []byte, err error) {
 	cleanKeyId := strings.ReplaceAll(keyID, "-", "")
 	serialHex := "00" + cleanKeyId
 	serialNum := new(big.Int)
@@ -106,14 +105,14 @@ func encryptFile(keyID, pubKeyPEM, inputFile, outputFile string) (err error) {
 
 	block, _ := pem.Decode([]byte(pubKeyPEM))
 	if block == nil {
-		return fmt.Errorf("failed to parse PEM block")
+		return nil, fmt.Errorf("failed to parse PEM block")
 	}
 
 	genesysPubKey, err := x509.ParsePKIXPublicKey(block.Bytes)
 	if err != nil {
 		genesysPubKey, err = x509.ParsePKCS1PublicKey(block.Bytes)
 		if err != nil {
-			return fmt.Errorf("failed to parse public key: %v", err)
+			return nil, fmt.Errorf("failed to parse public key: %v", err)
 		}
 	}
 
@@ -129,7 +128,7 @@ func encryptFile(keyID, pubKeyPEM, inputFile, outputFile string) (err error) {
 
 	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &dummyPriv.PublicKey, dummyPriv)
 	if err != nil {
-		return fmt.Errorf("failed to create dummy cert: %v", err)
+		return nil, fmt.Errorf("failed to create dummy cert: %v", err)
 	}
 
 	cert, _ := x509.ParseCertificate(certDER)
@@ -138,19 +137,18 @@ func encryptFile(keyID, pubKeyPEM, inputFile, outputFile string) (err error) {
 
 	content, err := os.ReadFile(inputFile)
 	if err != nil {
-		return fmt.Errorf("failed to read file: %v", err)
+		return nil, fmt.Errorf("failed to read file: %v", err)
 	}
 
 	pkcs7.ContentEncryptionAlgorithm = pkcs7.EncryptionAlgorithmAES256CBC
 
 	encryptedData, err := pkcs7.Encrypt(content, []*x509.Certificate{cert})
 
-	err = os.WriteFile(fmt.Sprintf("%s.bin", inputFile), encryptedData, 0o644)
 	if err != nil {
-		return fmt.Errorf("Error writing encrypted file: %v", err)
+		return nil, fmt.Errorf("Error writing encrypted bytes: %v", err)
 	} else {
-		fmt.Println("Encrypted file written successfully")
-		return nil
+		fmt.Println("Encrypted bytes written successfully")
+		return encryptedData, nil
 	}
 }
 
@@ -286,7 +284,7 @@ func getKey(config *platformclientv2.Configuration) (key, pem string, err error)
 	if err != nil {
 		fmt.Printf("Error calling GetRecordingRecordingkeys: %v\n", err)
 	} else {
-		fmt.Printf("Response:\n  Success: %v\n  Status code: %v\n  Correlation ID: %v\n  Body: %v\n", response.IsSuccess, response.StatusCode, response.CorrelationID, data.String())
+		fmt.Printf("GetKey Response:\n  Success: %v\n  Status code: %v\n  Correlation ID: %v\n", response.IsSuccess, response.StatusCode, response.CorrelationID)
 	}
 
 	keyID := ""
@@ -302,7 +300,7 @@ func getKey(config *platformclientv2.Configuration) (key, pem string, err error)
 	return keyID, pubKeyPEM, nil
 }
 
-func createMetaDataFile(conversationID, communicationID, recording, mediaType, recordingType string, audioChannels int, startTime string) (err error) {
+func createMetaDataFile(conversationID, communicationID, recording, mediaType, recordingType string, audioChannels int, startTime string) (metaDataBytes []byte, err error) {
 	data := Metadata{
 		ConversationId:  conversationID,
 		CommunicationId: communicationID,
@@ -314,73 +312,57 @@ func createMetaDataFile(conversationID, communicationID, recording, mediaType, r
 	}
 	fileBytes, err := json.MarshalIndent(data, "", "    ")
 	if err != nil {
-		return fmt.Errorf("Error encoding JSON:", err)
+		return nil, fmt.Errorf("Error encoding JSON:", err)
 	}
-	err = os.WriteFile("metadata.json", fileBytes, 0o644)
-	if err != nil {
-		fmt.Println("Error writing file:", err)
-		return fmt.Errorf("Error writing file:", err)
-	}
-	fmt.Println("metadata.json created successfully!")
-	return nil
+	return fileBytes, nil
 }
 
-func createZipAndUpload(url string, headers *map[string]string, files []string) error {
-	buf := new(bytes.Buffer)
-	zw := zip.NewWriter(buf)
+func createZipAndUpload(url string, headers *map[string]string, encryptedRecordingBytes, metaDataBytes []byte) error {
+	var buf bytes.Buffer
 
-	for _, filename := range files {
-		if err := addFileToZip(zw, filename); err != nil {
-			fmt.Printf("Error adding %s to zip: %v\n", filename, err)
-			return fmt.Errorf("Error adding %s to zip: %v\n", filename, err)
-		}
-	}
+	zipWriter := zip.NewWriter(&buf)
 
-	if err := zw.Close(); err != nil {
-		return fmt.Errorf("Error closing zip writer: %v\n", err)
-	}
-
-	err := uploadFile(url, headers, buf)
+	recordingFile, err := zipWriter.Create("recording.opus.bin")
 	if err != nil {
-		return fmt.Errorf("Upload failed: %v\n", err)
+		return fmt.Errorf("failed to create recording file in zip: %w", err)
 	}
-	fmt.Println("Files zipped and uploaded successfully!")
-	return nil
-}
+	if _, err := recordingFile.Write(encryptedRecordingBytes); err != nil {
+		return fmt.Errorf("failed to write recording bytes to zip: %w", err)
+	}
 
-// Helper to add a physical file into the zip writer
-func addFileToZip(zw *zip.Writer, filename string) error {
-	file, err := os.Open(filename)
+	metadataFile, err := zipWriter.Create("metadata.json")
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to create metadata file in zip: %w", err)
 	}
-	defer file.Close()
-	wr, err := zw.Create(filename)
-	if err != nil {
-		return err
+	if _, err := metadataFile.Write(metaDataBytes); err != nil {
+		return fmt.Errorf("failed to write metadata bytes to zip: %w", err)
 	}
-	_, err = io.Copy(wr, file)
-	return err
-}
 
-// Helper to perform the HTTP PUT/POST request
-func uploadFile(url string, headers *map[string]string, data io.Reader) error {
-	req, err := http.NewRequest(http.MethodPut, url, data)
-	if err != nil {
-		return err
+	if err := zipWriter.Close(); err != nil {
+		return fmt.Errorf("failed to close zip writer: %w", err)
 	}
+
+	req, err := http.NewRequest(http.MethodPut, url, &buf)
+	if err != nil {
+		return fmt.Errorf("failed to create http request: %w", err)
+	}
+
 	req.Header.Set("Content-Type", "application/zip")
-	for k, v := range *headers {
-		req.Header.Set(k, v)
+
+	for key, value := range *headers {
+		req.Header.Set(key, value)
 	}
+
 	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to execute upload request: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return fmt.Errorf("bad status: %s", resp.Status)
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("upload failed with status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
 	return nil
 }
