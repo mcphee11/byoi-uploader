@@ -7,7 +7,7 @@ import (
 	"github.com/mypurecloud/platform-client-sdk-go/v180/platformclientv2"
 )
 
-func GenesysLogin() (config *platformclientv2.Configuration, agentID, sourceID string) {
+func GenesysLogin() (config *platformclientv2.Configuration, agentID, sourceID, dirPath string) {
 	region := os.Getenv("region")
 	if region == "" {
 		panic("REGION not set")
@@ -31,6 +31,11 @@ func GenesysLogin() (config *platformclientv2.Configuration, agentID, sourceID s
 		panic("sourceId not set")
 	}
 
+	dirPathr := os.Getenv("dirPath")
+	if dirPathr == "" {
+		panic("dirPath not set")
+	}
+
 	configr := platformclientv2.GetDefaultConfiguration()
 	configr.BasePath = "https://api." + region
 	err := configr.AuthorizeClientCredentials(clientID, secret)
@@ -39,5 +44,5 @@ func GenesysLogin() (config *platformclientv2.Configuration, agentID, sourceID s
 		panic("failed login")
 	}
 
-	return configr, agentIDr, sourceIDr
+	return configr, agentIDr, sourceIDr, dirPathr
 }

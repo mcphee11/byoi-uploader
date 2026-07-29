@@ -24,9 +24,11 @@ func generateUUID() string {
 		uuid[0:4], uuid[4:6], uuid[6:8], uuid[8:10], uuid[10:16])
 }
 
-func CreateConversation(config *platformclientv2.Configuration, agentID, sourceID, fileName string) (conID, communicationID, t string, err error) {
+func CreateConversation(config *platformclientv2.Configuration, agentID, sourceID, fileName, dirPath string) (conID, communicationID, t string, err error) {
+	xmlFile := dirPath + "/" + strings.Split(fileName, ".")[0] + ".xml"
+
 	// read xml metadata file
-	xmlData, err := os.ReadFile(fileName + ".xml")
+	xmlData, err := os.ReadFile(xmlFile)
 	if err != nil {
 		fmt.Printf("Error reading file: %v\n", err)
 		return

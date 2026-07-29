@@ -25,6 +25,12 @@ import (
 )
 
 func main() {
+	level := os.Getenv("logLevel")
+	logLevel := slog.LevelInfo
+	if level == "Debug" {
+		logLevel = slog.LevelDebug
+	}
+
 	// setup logging with 5 MB file rotation limit
 	rotator, err := cmd.NewRotator("logging.log", 5)
 	if err != nil {
@@ -33,14 +39,14 @@ func main() {
 	}
 	defer rotator.Close()
 
-	handler := slog.NewTextHandler(rotator, &slog.HandlerOptions{Level: slog.LevelInfo})
+	handler := slog.NewTextHandler(rotator, &slog.HandlerOptions{Level: logLevel})
 	logger := slog.New(handler)
 	slog.SetDefault(logger)
 
 	slog.Info("Application started")
 	fmt.Println("Application started")
 
-	config, agentID, sourceID := cmd.GenesysLogin()
+	config, agentID, sourceID, dirPath := cmd.GenesysLogin()
 	slog.Info("Logged In to Genesys Cloud")
 	fmt.Println("Logged In to Genesys Cloud")
 
@@ -51,42 +57,59 @@ func main() {
 		return
 	}
 
-	fmt.Println("Running...")
+	fmt.Print("Running... ")
 
-	// TODO: add folder location and range over files
-	conversationID, err := steps(config, "recording", agentID, sourceID, keyID, pubKeyPEM)
+	// getting all files in the dirPath provided
+	entries, err := os.ReadDir(dirPath)
 	if err != nil {
-		fmt.Printf("conversationID: %s error: %s", conversationID, err)
-	} else {
-		fmt.Print(".")
+		slog.Error("failed to read directory: ", "error", err)
+		panic("failed to read directory")
 	}
 
-	fmt.Println("Congratulations your upload has finished !!!")
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+
+		fileName := entry.Name()
+
+		if strings.Contains(fileName, ".opus") {
+			conversationID, err := steps(config, fileName, dirPath, agentID, sourceID, keyID, pubKeyPEM)
+			if err != nil {
+				fmt.Printf("conversationID: %s error: %s", conversationID, err)
+			} else {
+				fmt.Print(".")
+				slog.Info("success: ", "conversationId", conversationID)
+			}
+		}
+	}
+
+	fmt.Println("\nCongratulations your upload has finished !!!")
 }
 
-func steps(config *platformclientv2.Configuration, fileName, agentID, sourceID, keyID, pubKeyPEM string) (conversationID string, err error) {
-	conversationID, communicationID, startTimeString, err := cmd.CreateConversation(config, agentID, sourceID, fileName)
+func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, sourceID, keyID, pubKeyPEM string) (conversationID string, err error) {
+	conversationID, communicationID, startTimeString, err := cmd.CreateConversation(config, agentID, sourceID, fileName, dirPath)
 	if err != nil {
 		slog.Error("Error creating conversation: ", "error", err)
 		return conversationID, err
 	} else {
-		slog.Info("Conversation created successfully", "conversationId", conversationID)
+		slog.Debug("Conversation created successfully", "conversationId", conversationID)
 	}
 
-	encryptedRecordingBytes, err := encryptFile(keyID, pubKeyPEM, fileName+".opus")
+	encryptedRecordingBytes, err := encryptFile(keyID, pubKeyPEM, dirPath+"/"+fileName)
 	if err != nil {
 		slog.Error("Error encrypting file: ", "error", err)
 		return conversationID, err
 	} else {
-		slog.Info("File encrypted successfully", "conversationId", conversationID)
+		slog.Debug("File encrypted successfully", "conversationId", conversationID)
 	}
 
-	metaDataBytes, metaDataErr := createMetaDataFile(conversationID, communicationID, fileName+".opus.bin", "VOICE", "audio/opus", 2, startTimeString)
+	metaDataBytes, metaDataErr := createMetaDataFile(conversationID, communicationID, fileName+".bin", "VOICE", "audio/opus", 2, startTimeString)
 	if metaDataErr != nil {
 		slog.Error("Error creating metadata file: ", "error", metaDataErr)
 		return conversationID, err
 	} else {
-		slog.Info("Metadata file created successfully", "conversationId", conversationID)
+		slog.Debug("Metadata file created successfully", "conversationId", conversationID)
 	}
 
 	url, headers, err := getUploadURL(config, fileName)
@@ -94,7 +117,7 @@ func steps(config *platformclientv2.Configuration, fileName, agentID, sourceID, 
 		slog.Error("Error getting upload URL: ", "error", err)
 		return conversationID, err
 	} else {
-		slog.Info("Upload URL recieved", "conversationId", conversationID)
+		slog.Debug("Upload URL recieved", "conversationId", conversationID)
 	}
 
 	err = createZipAndUpload(url, headers, encryptedRecordingBytes, metaDataBytes, fileName)
@@ -102,7 +125,7 @@ func steps(config *platformclientv2.Configuration, fileName, agentID, sourceID, 
 		slog.Error("Error creating zip and uploading: ", "error", err)
 		return conversationID, err
 	} else {
-		slog.Info("Zip file created and uploaded successfully", "conversationId", conversationID)
+		slog.Debug("Zip file created and uploaded successfully", "conversationId", conversationID)
 	}
 	return conversationID, err
 }
@@ -165,7 +188,7 @@ func getUploadURL(config *platformclientv2.Configuration, fileName string) (url 
 	apiInstance := platformclientv2.NewUploadsApiWithConfig(config)
 
 	body := platformclientv2.Uploadurlrequest{
-		FileName:             platformclientv2.String(fileName + ".opus"),
+		FileName:             platformclientv2.String(fileName),
 		ServerSideEncryption: platformclientv2.String("AES256"),
 	}
 
@@ -187,7 +210,6 @@ func getKey(config *platformclientv2.Configuration) (key, pem string, err error)
 	keyID := ""
 	pubKeyPEM := ""
 	for _, key := range *data.Entities {
-		fmt.Printf("KeyID: %s\n", *key.Id)
 		keyID = *key.Id
 		pubKeyPEM = fmt.Sprintf("-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----", *key.KeydataSummary)
 	}
@@ -219,7 +241,7 @@ func createZipAndUpload(url string, headers *map[string]string, encryptedRecordi
 
 	zipWriter := zip.NewWriter(&buf)
 
-	recordingFile, err := zipWriter.Create(fileName + ".opus.bin")
+	recordingFile, err := zipWriter.Create(fileName + ".bin")
 	if err != nil {
 		return fmt.Errorf("failed to create recording file in zip: %w", err)
 	}
