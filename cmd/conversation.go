@@ -1,0 +1,250 @@
+package cmd
+
+import (
+	"crypto/rand"
+	"encoding/xml"
+	"fmt"
+	"github.com/mypurecloud/platform-client-sdk-go/v180/platformclientv2"
+	"os"
+	"strings"
+	"time"
+)
+
+func generateUUID() string {
+	uuid := make([]byte, 16)
+	_, err := rand.Read(uuid)
+	if err != nil {
+		panic(err)
+	}
+	// Set version to 4 (0100xxxx)
+	uuid[6] = (uuid[6] & 0x0f) | 0x40
+	// Set variant to 1 (10xxxxxx)
+	uuid[8] = (uuid[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x",
+		uuid[0:4], uuid[4:6], uuid[6:8], uuid[8:10], uuid[10:16])
+}
+
+func CreateConversation(config *platformclientv2.Configuration, agentID, sourceID, fileName string) (conID, communicationID, t string, err error) {
+	// read xml metadata file
+	xmlData, err := os.ReadFile(fileName + ".xml")
+	if err != nil {
+		fmt.Printf("Error reading file: %v\n", err)
+		return
+	}
+
+	var xmlMeta AppConfig
+	if err = xml.Unmarshal(xmlData, &xmlMeta); err != nil {
+		fmt.Printf("Error unmarshaling XML: %v\n", err)
+		return
+	}
+
+	apiInstance := platformclientv2.NewEventsApiWithConfig(config)
+	ani := "tel:" + xmlMeta.Ani
+	dnis := "tel:" + xmlMeta.Dnis
+	externalID := strings.Split(xmlMeta.StartTime, "T")[0]
+	conversationID := generateUUID()
+	customerCommunicationID := generateUUID()
+	agentCommunicationID := generateUUID()
+
+	now := time.Now().UTC()
+	now = now.Add(-24 * time.Hour) // set the base time to 24 hours ago to ensure all events are in the past
+	now10 := now.Add(1 * time.Second)
+	now20 := now.Add(2 * time.Second)
+	now60 := now.Add((time.Duration(xmlMeta.Duration) - 3) * time.Second)
+
+	// inbound voice call to agent
+	var body platformclientv2.Batchconversationeventrequest
+	if xmlMeta.Direction != "inbound" {
+		body = bodyOutbound(conversationID, externalID, sourceID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis, xmlMeta, now, now10, now20, now60)
+	} else {
+		body = bodyInbound(conversationID, externalID, sourceID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis, xmlMeta, now, now10, now20, now60)
+	}
+
+	_, _, err = apiInstance.PostEventsConversations(body)
+	if err != nil {
+		return "", "", "", err
+	} else {
+		return conversationID, customerCommunicationID, now.Format(time.RFC3339), nil
+	}
+}
+
+func bodyInbound(conversationID, externalID, sourceID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis string, xmlMeta AppConfig, now, now10, now20, now60 time.Time) platformclientv2.Batchconversationeventrequest {
+	body := platformclientv2.Batchconversationeventrequest{
+		ExternalEstablishedEvents: &[]platformclientv2.Externalestablishedevent{
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(customerCommunicationID),
+				EventDateTime:   &now,
+				Ani:             platformclientv2.String(ani),
+				Dnis:            platformclientv2.String(dnis),
+				InitialConfiguration: &platformclientv2.Initialconfiguration{
+					AudioState: &platformclientv2.Audiostate{
+						CanHear:  platformclientv2.Bool(true),
+						CanSpeak: platformclientv2.Bool(true),
+					},
+					Alerting: platformclientv2.Bool(true),
+					Inbound:  platformclientv2.Bool(true),
+					AdditionalInfo: &map[string]string{
+						"InteractionId": xmlMeta.InteractionID,
+						"startTime":     xmlMeta.StartTime,
+						"endTime":       xmlMeta.EndTime,
+					},
+				},
+				SourceConfiguration: &platformclientv2.Sourceconfiguration{
+					SourceId:      platformclientv2.String(sourceID),
+					InteractionId: platformclientv2.String(conversationID),
+					TagId:         platformclientv2.String(externalID),
+				},
+				EventId: platformclientv2.String(generateUUID()),
+			},
+		},
+		UserEstablishedEvents: &[]platformclientv2.Userestablishedevent{
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(agentCommunicationID),
+				PhoneNumber:     platformclientv2.String(ani),
+				Ani:             platformclientv2.String(ani),
+				Dnis:            platformclientv2.String(dnis),
+				EventDateTime:   &now10,
+				UserId:          platformclientv2.String(agentID),
+				InitialConfiguration: &platformclientv2.Initialconfiguration{
+					AudioState: &platformclientv2.Audiostate{
+						CanHear:  platformclientv2.Bool(true),
+						CanSpeak: platformclientv2.Bool(true),
+					},
+					Alerting:  platformclientv2.Bool(true),
+					Inbound:   platformclientv2.Bool(true),
+					InvitedBy: platformclientv2.String(customerCommunicationID),
+				},
+				SourceConfiguration: &platformclientv2.Sourceconfiguration{
+					SourceId:      platformclientv2.String(sourceID),
+					InteractionId: platformclientv2.String(conversationID),
+					TagId:         platformclientv2.String(externalID),
+				},
+				EventId: platformclientv2.String(generateUUID()),
+			},
+		},
+		CommunicationAnsweredEvents: &[]platformclientv2.Communicationansweredevent{
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(agentCommunicationID),
+				EventDateTime:   &now20,
+				EventId:         platformclientv2.String(generateUUID()),
+			},
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(customerCommunicationID),
+				EventDateTime:   &now20,
+				EventId:         platformclientv2.String(generateUUID()),
+			},
+		},
+		CommunicationEndedEvents: &[]platformclientv2.Communicationendedevent{
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(customerCommunicationID),
+				EventDateTime:   &now60,
+				DisconnectType:  platformclientv2.String("Self"),
+				EventId:         platformclientv2.String(generateUUID()),
+			},
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(agentCommunicationID),
+				EventDateTime:   &now60,
+				DisconnectType:  platformclientv2.String("Peer"),
+				EventId:         platformclientv2.String(generateUUID()),
+			},
+		},
+	}
+	return body
+}
+
+func bodyOutbound(conversationID, externalID, sourceID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis string, xmlMeta AppConfig, now, now10, now20, now60 time.Time) platformclientv2.Batchconversationeventrequest {
+	body := platformclientv2.Batchconversationeventrequest{
+		UserEstablishedEvents: &[]platformclientv2.Userestablishedevent{
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(agentCommunicationID),
+				PhoneNumber:     platformclientv2.String(ani),
+				Ani:             platformclientv2.String(ani),
+				Dnis:            platformclientv2.String(dnis),
+				EventDateTime:   &now,
+				UserId:          platformclientv2.String(agentID),
+				InitialConfiguration: &platformclientv2.Initialconfiguration{
+					AudioState: &platformclientv2.Audiostate{
+						CanHear:  platformclientv2.Bool(true),
+						CanSpeak: platformclientv2.Bool(true),
+					},
+					Alerting: platformclientv2.Bool(true),
+					Inbound:  platformclientv2.Bool(false),
+					//					InvitedBy: platformclientv2.String(customerCommunicationID),
+				},
+				SourceConfiguration: &platformclientv2.Sourceconfiguration{
+					SourceId:      platformclientv2.String(sourceID),
+					InteractionId: platformclientv2.String(conversationID),
+					TagId:         platformclientv2.String(externalID),
+				},
+				EventId: platformclientv2.String(generateUUID()),
+			},
+		},
+		ExternalEstablishedEvents: &[]platformclientv2.Externalestablishedevent{
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(customerCommunicationID),
+				EventDateTime:   &now10,
+				Ani:             platformclientv2.String(ani),
+				Dnis:            platformclientv2.String(dnis),
+				InitialConfiguration: &platformclientv2.Initialconfiguration{
+					AudioState: &platformclientv2.Audiostate{
+						CanHear:  platformclientv2.Bool(true),
+						CanSpeak: platformclientv2.Bool(true),
+					},
+					Alerting:  platformclientv2.Bool(true),
+					Inbound:   platformclientv2.Bool(false),
+					InvitedBy: platformclientv2.String(agentCommunicationID),
+					AdditionalInfo: &map[string]string{
+						"InteractionId": xmlMeta.InteractionID,
+						"startTime":     xmlMeta.StartTime,
+						"endTime":       xmlMeta.EndTime,
+					},
+				},
+				SourceConfiguration: &platformclientv2.Sourceconfiguration{
+					SourceId:      platformclientv2.String(sourceID),
+					InteractionId: platformclientv2.String(conversationID),
+					TagId:         platformclientv2.String(externalID),
+				},
+				EventId: platformclientv2.String(generateUUID()),
+			},
+		},
+		CommunicationAnsweredEvents: &[]platformclientv2.Communicationansweredevent{
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(agentCommunicationID),
+				EventDateTime:   &now20,
+				EventId:         platformclientv2.String(generateUUID()),
+			},
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(customerCommunicationID),
+				EventDateTime:   &now20,
+				EventId:         platformclientv2.String(generateUUID()),
+			},
+		},
+		CommunicationEndedEvents: &[]platformclientv2.Communicationendedevent{
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(customerCommunicationID),
+				EventDateTime:   &now60,
+				DisconnectType:  platformclientv2.String("Self"),
+				EventId:         platformclientv2.String(generateUUID()),
+			},
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(agentCommunicationID),
+				EventDateTime:   &now60,
+				DisconnectType:  platformclientv2.String("Peer"),
+				EventId:         platformclientv2.String(generateUUID()),
+			},
+		},
+	}
+	return body
+}

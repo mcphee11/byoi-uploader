@@ -11,95 +11,105 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/mcphee11/byoi-uploader/cmd"
 	"github.com/smallstep/pkcs7"
 
 	"github.com/mypurecloud/platform-client-sdk-go/v180/platformclientv2"
 )
 
-type Metadata struct {
-	ConversationId  string `json:"conversationId"`
-	CommunicationId string `json:"communicationId"`
-	Recording       string `json:"recording"`
-	MediaType       string `json:"mediaType"`
-	RecordingType   string `json:"recordingType"`
-	AudioChannels   int    `json:"audioChannels"`
-	StartTime       string `json:"startTime"`
-}
-
 func main() {
-	region := os.Getenv("REGION")
-	if region == "" {
-		panic("REGION not set")
-	}
-	clientID := os.Getenv("CLIENTID")
-	if clientID == "" {
-		panic("CLIENTID not set")
-	}
-	secret := os.Getenv("SECRET")
-	if secret == "" {
-		panic("SECRET not set")
-	}
-
-	config := platformclientv2.GetDefaultConfiguration()
-	config.BasePath = "https://api." + region
-	err := config.AuthorizeClientCredentials(clientID, secret)
+	// setup logging with 5 MB file rotation limit
+	rotator, err := cmd.NewRotator("logging.log", 5)
 	if err != nil {
-		fmt.Println("logging in error: %v", err)
+		fmt.Fprintf(os.Stderr, "Failed to start logger: %v\n", err)
+		os.Exit(1)
 	}
+	defer rotator.Close()
+
+	handler := slog.NewTextHandler(rotator, &slog.HandlerOptions{Level: slog.LevelInfo})
+	logger := slog.New(handler)
+	slog.SetDefault(logger)
+
+	slog.Info("Application started")
+	fmt.Println("Application started")
+
+	config, agentID, sourceID := cmd.GenesysLogin()
+	slog.Info("Logged In to Genesys Cloud")
 	fmt.Println("Logged In to Genesys Cloud")
 
 	// Only need to get the key once, can be reused for multiple encryptions until it expires
 	keyID, pubKeyPEM, err := getKey(config)
 	if err != nil {
-		fmt.Printf("Error getting key: %v\n", err)
+		slog.Error("Error getting key: ", "error", err)
 		return
 	}
 
-	conversationID, communicationID, fileName, startTimeString, err := createConversation(config)
+	fmt.Println("Running...")
+
+	// TODO: add folder location and range over files
+	conversationID, err := steps(config, "recording", agentID, sourceID, keyID, pubKeyPEM)
 	if err != nil {
-		fmt.Printf("Error creating conversation: %v\n", err)
+		fmt.Printf("conversationID: %s error: %s", conversationID, err)
 	} else {
-		fmt.Println("Conversation created successfully")
+		fmt.Print(".")
 	}
 
-	encryptedRecordingBytes, err := encryptFile(keyID, pubKeyPEM, "recording.opus") // TODO: replace with actual recording file path
+	fmt.Println("Congratulations your upload has finished !!!")
+}
+
+func steps(config *platformclientv2.Configuration, fileName, agentID, sourceID, keyID, pubKeyPEM string) (conversationID string, err error) {
+	conversationID, communicationID, startTimeString, err := cmd.CreateConversation(config, agentID, sourceID, fileName)
 	if err != nil {
-		fmt.Printf("Error encrypting file: %v\n", err)
+		slog.Error("Error creating conversation: ", "error", err)
+		return conversationID, err
 	} else {
-		fmt.Printf("File encrypted successfully, output fileName: %s \n", "recording.opus.bin")
+		slog.Info("Conversation created successfully", "conversationId", conversationID)
 	}
 
-	metaDataBytes, metaDataErr := createMetaDataFile(conversationID, communicationID, fileName, "VOICE", "audio/opus", 2, startTimeString)
+	encryptedRecordingBytes, err := encryptFile(keyID, pubKeyPEM, fileName+".opus")
+	if err != nil {
+		slog.Error("Error encrypting file: ", "error", err)
+		return conversationID, err
+	} else {
+		slog.Info("File encrypted successfully", "conversationId", conversationID)
+	}
+
+	metaDataBytes, metaDataErr := createMetaDataFile(conversationID, communicationID, fileName+".opus.bin", "VOICE", "audio/opus", 2, startTimeString)
 	if metaDataErr != nil {
-		fmt.Printf("Error creating metadata file: %v\n", metaDataErr)
+		slog.Error("Error creating metadata file: ", "error", metaDataErr)
+		return conversationID, err
 	} else {
-		fmt.Println("Metadata file created successfully")
+		slog.Info("Metadata file created successfully", "conversationId", conversationID)
 	}
 
-	url, headers, err := getUploadUrl(config)
+	url, headers, err := getUploadURL(config, fileName)
 	if err != nil {
-		fmt.Printf("Error getting upload URL: %v\n", err)
+		slog.Error("Error getting upload URL: ", "error", err)
+		return conversationID, err
 	} else {
-		fmt.Println("Upload URL recieved")
+		slog.Info("Upload URL recieved", "conversationId", conversationID)
 	}
 
-	err = createZipAndUpload(url, headers, encryptedRecordingBytes, metaDataBytes)
+	err = createZipAndUpload(url, headers, encryptedRecordingBytes, metaDataBytes, fileName)
 	if err != nil {
-		fmt.Printf("Error creating zip and uploading: %v\n", err)
+		slog.Error("Error creating zip and uploading: ", "error", err)
+		return conversationID, err
 	} else {
-		fmt.Println("Zip file created and uploaded successfully")
+		slog.Info("Zip file created and uploaded successfully", "conversationId", conversationID)
 	}
+	return conversationID, err
 }
 
 func encryptFile(keyID, pubKeyPEM, inputFile string) (encryptedRecordingBytes []byte, err error) {
-	cleanKeyId := strings.ReplaceAll(keyID, "-", "")
-	serialHex := "00" + cleanKeyId
+	cleanKeyID := strings.ReplaceAll(keyID, "-", "")
+	serialHex := "00" + cleanKeyID
 	serialNum := new(big.Int)
 	serialNum.SetString(serialHex, 16)
 
@@ -145,146 +155,33 @@ func encryptFile(keyID, pubKeyPEM, inputFile string) (encryptedRecordingBytes []
 	encryptedData, err := pkcs7.Encrypt(content, []*x509.Certificate{cert})
 
 	if err != nil {
-		return nil, fmt.Errorf("Error writing encrypted bytes: %v", err)
+		return nil, fmt.Errorf("error writing encrypted bytes: %v", err)
 	} else {
-		fmt.Println("Encrypted bytes written successfully")
 		return encryptedData, nil
 	}
 }
 
-func createConversation(config *platformclientv2.Configuration) (conID, communicationID, fileName, t string, err error) {
-	apiInstance := platformclientv2.NewEventsApiWithConfig(config)
-	ani := "tel:+61400000000"
-	dnis := "tel:+61280000000"
-	externalID := generateUUID()
-	agentID := "2c406cbf-0769-4612-94eb-b1c0f8e30861"
-	conversationID := generateUUID()
-	customerCommunicationID := generateUUID()
-	agentCommunicationID := generateUUID()
-
-	now := time.Now().UTC()
-	now = now.Add(-1 * time.Hour) // set the base time to 1 minute ago to ensure all events are in the past
-	now10 := now.Add(10 * time.Second)
-	now20 := now.Add(20 * time.Second)
-	now60 := now.Add(60 * time.Second)
-
-	// inbound voice call to agent
-	body := platformclientv2.Batchconversationeventrequest{
-		ExternalEstablishedEvents: &[]platformclientv2.Externalestablishedevent{
-			{
-				ConversationId:  platformclientv2.String(conversationID),
-				CommunicationId: platformclientv2.String(customerCommunicationID),
-				EventDateTime:   &now,
-				Ani:             platformclientv2.String(ani),
-				Dnis:            platformclientv2.String(dnis),
-				InitialConfiguration: &platformclientv2.Initialconfiguration{
-					AudioState: &platformclientv2.Audiostate{
-						CanHear:  platformclientv2.Bool(true),
-						CanSpeak: platformclientv2.Bool(true),
-					},
-					Alerting: platformclientv2.Bool(true),
-					Inbound:  platformclientv2.Bool(true),
-					AdditionalInfo: &map[string]string{
-						"key": "value",
-					},
-				},
-				SourceConfiguration: &platformclientv2.Sourceconfiguration{
-					SourceId:      platformclientv2.String("584f0007-6522-4603-a583-b9189f713488"),
-					InteractionId: platformclientv2.String(externalID),
-					TagId:         platformclientv2.String(externalID),
-				},
-				EventId: platformclientv2.String(generateUUID()),
-			},
-		},
-		UserEstablishedEvents: &[]platformclientv2.Userestablishedevent{
-			{
-				ConversationId:  platformclientv2.String(conversationID),
-				CommunicationId: platformclientv2.String(agentCommunicationID),
-				PhoneNumber:     platformclientv2.String(ani),
-				Ani:             platformclientv2.String(ani),
-				Dnis:            platformclientv2.String(dnis),
-				EventDateTime:   &now10,
-				UserId:          platformclientv2.String(agentID),
-				InitialConfiguration: &platformclientv2.Initialconfiguration{
-					AudioState: &platformclientv2.Audiostate{
-						CanHear:  platformclientv2.Bool(true),
-						CanSpeak: platformclientv2.Bool(true),
-					},
-					Alerting:  platformclientv2.Bool(true),
-					Inbound:   platformclientv2.Bool(true),
-					InvitedBy: platformclientv2.String(customerCommunicationID),
-				},
-				SourceConfiguration: &platformclientv2.Sourceconfiguration{
-					SourceId:      platformclientv2.String("584f0007-6522-4603-a583-b9189f713488"),
-					InteractionId: platformclientv2.String(externalID),
-					TagId:         platformclientv2.String(externalID),
-				},
-				EventId: platformclientv2.String(generateUUID()),
-			},
-		},
-		CommunicationAnsweredEvents: &[]platformclientv2.Communicationansweredevent{
-			{
-				ConversationId:  platformclientv2.String(conversationID),
-				CommunicationId: platformclientv2.String(agentCommunicationID),
-				EventDateTime:   &now20,
-				EventId:         platformclientv2.String(generateUUID()),
-			},
-			{
-				ConversationId:  platformclientv2.String(conversationID),
-				CommunicationId: platformclientv2.String(customerCommunicationID),
-				EventDateTime:   &now20,
-				EventId:         platformclientv2.String(generateUUID()),
-			},
-		},
-		CommunicationEndedEvents: &[]platformclientv2.Communicationendedevent{
-			{
-				ConversationId:  platformclientv2.String(conversationID),
-				CommunicationId: platformclientv2.String(customerCommunicationID),
-				EventDateTime:   &now60,
-				DisconnectType:  platformclientv2.String("Self"),
-				EventId:         platformclientv2.String(generateUUID()),
-			},
-			{
-				ConversationId:  platformclientv2.String(conversationID),
-				CommunicationId: platformclientv2.String(agentCommunicationID),
-				EventDateTime:   &now60,
-				DisconnectType:  platformclientv2.String("Peer"),
-				EventId:         platformclientv2.String(generateUUID()),
-			},
-		},
-	}
-
-	data, response, err := apiInstance.PostEventsConversations(body)
-	if err != nil {
-		return "", "", "", "", err
-	} else {
-		fmt.Printf("Response:\n  Success: %v\n  Status code: %v\n  Correlation ID: %v\n  Body: %v\n", response.IsSuccess, response.StatusCode, response.CorrelationID, data.String())
-		return conversationID, customerCommunicationID, "recording.opus.bin", now.Format(time.RFC3339), nil
-	}
-}
-
-func getUploadUrl(config *platformclientv2.Configuration) (url string, headers *map[string]string, err error) {
+func getUploadURL(config *platformclientv2.Configuration, fileName string) (url string, headers *map[string]string, err error) {
 	apiInstance := platformclientv2.NewUploadsApiWithConfig(config)
 
 	body := platformclientv2.Uploadurlrequest{
-		FileName:             platformclientv2.String("recording.opus"),
+		FileName:             platformclientv2.String(fileName + ".opus"),
 		ServerSideEncryption: platformclientv2.String("AES256"),
 	}
 
 	data, _, err := apiInstance.PostUploadsRecordings(body)
 	if err != nil {
-		return "", nil, fmt.Errorf("Error calling PostUploadsRecordings: %v\n", err)
+		return "", nil, fmt.Errorf("error calling PostUploadsRecordings: %v", err)
 	} else {
-		return *data.Url, *&data.Headers, nil
+		return *data.Url, data.Headers, nil
 	}
 }
 
 func getKey(config *platformclientv2.Configuration) (key, pem string, err error) {
-	data, response, err := platformclientv2.NewRecordingApi().GetRecordingRecordingkeys(1, 1)
+	apiInstance := platformclientv2.NewRecordingApiWithConfig(config)
+	data, _, err := apiInstance.GetRecordingRecordingkeys(1, 1)
 	if err != nil {
-		fmt.Printf("Error calling GetRecordingRecordingkeys: %v\n", err)
-	} else {
-		fmt.Printf("GetKey Response:\n  Success: %v\n  Status code: %v\n  Correlation ID: %v\n", response.IsSuccess, response.StatusCode, response.CorrelationID)
+		return "", "", fmt.Errorf("error calling GetRecordingRecordingkeys: %v", err)
 	}
 
 	keyID := ""
@@ -301,9 +198,9 @@ func getKey(config *platformclientv2.Configuration) (key, pem string, err error)
 }
 
 func createMetaDataFile(conversationID, communicationID, recording, mediaType, recordingType string, audioChannels int, startTime string) (metaDataBytes []byte, err error) {
-	data := Metadata{
-		ConversationId:  conversationID,
-		CommunicationId: communicationID,
+	data := cmd.Metadata{
+		ConversationID:  conversationID,
+		CommunicationID: communicationID,
 		Recording:       recording,
 		MediaType:       mediaType,
 		RecordingType:   recordingType,
@@ -312,17 +209,17 @@ func createMetaDataFile(conversationID, communicationID, recording, mediaType, r
 	}
 	fileBytes, err := json.MarshalIndent(data, "", "    ")
 	if err != nil {
-		return nil, fmt.Errorf("Error encoding JSON:", err)
+		return nil, fmt.Errorf("error encoding JSON: %v", err)
 	}
 	return fileBytes, nil
 }
 
-func createZipAndUpload(url string, headers *map[string]string, encryptedRecordingBytes, metaDataBytes []byte) error {
+func createZipAndUpload(url string, headers *map[string]string, encryptedRecordingBytes, metaDataBytes []byte, fileName string) error {
 	var buf bytes.Buffer
 
 	zipWriter := zip.NewWriter(&buf)
 
-	recordingFile, err := zipWriter.Create("recording.opus.bin")
+	recordingFile, err := zipWriter.Create(fileName + ".opus.bin")
 	if err != nil {
 		return fmt.Errorf("failed to create recording file in zip: %w", err)
 	}
@@ -365,18 +262,4 @@ func createZipAndUpload(url string, headers *map[string]string, encryptedRecordi
 		return fmt.Errorf("upload failed with status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
 	return nil
-}
-
-func generateUUID() string {
-	uuid := make([]byte, 16)
-	_, err := rand.Read(uuid)
-	if err != nil {
-		panic(err)
-	}
-	// Set version to 4 (0100xxxx)
-	uuid[6] = (uuid[6] & 0x0f) | 0x40
-	// Set variant to 1 (10xxxxxx)
-	uuid[8] = (uuid[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x",
-		uuid[0:4], uuid[4:6], uuid[6:8], uuid[8:10], uuid[10:16])
 }
