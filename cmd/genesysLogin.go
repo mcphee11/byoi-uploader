@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/mypurecloud/platform-client-sdk-go/v180/platformclientv2"
 )
@@ -38,6 +39,12 @@ func GenesysLogin() (config *platformclientv2.Configuration, agentID, sourceID, 
 
 	configr := platformclientv2.GetDefaultConfiguration()
 	configr.BasePath = "https://api." + region
+	configr.RetryConfiguration = &platformclientv2.RetryConfiguration{
+		RetryWaitMin: 5 * time.Second,
+		RetryWaitMax: 60 * time.Second,
+		RetryMax:     5,
+	}
+	configr.AutomaticTokenRefresh = true
 	err := configr.AuthorizeClientCredentials(clientID, secret)
 	if err != nil {
 		fmt.Printf("logging in error: %v", err)
