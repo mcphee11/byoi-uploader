@@ -24,6 +24,14 @@ func generateUUID() string {
 		uuid[0:4], uuid[4:6], uuid[6:8], uuid[8:10], uuid[10:16])
 }
 
+func Default[T comparable](val, def T) T {
+	var zero T
+	if val == zero {
+		return def
+	}
+	return val
+}
+
 func CreateConversation(config *platformclientv2.Configuration, agentID, sourceID, fileName, dirPath string) (conID, communicationID, t string, err error) {
 	xmlFile := dirPath + "/" + strings.Split(fileName, ".")[0] + ".xml"
 
@@ -39,6 +47,14 @@ func CreateConversation(config *platformclientv2.Configuration, agentID, sourceI
 		fmt.Printf("Error unmarshaling XML: %v\n", err)
 		return
 	}
+
+	// set defaults in case they are not found in the xml
+	xmlMeta.Ani = Default(xmlMeta.Ani, "+61400000000")
+	xmlMeta.Dnis = Default(xmlMeta.Dnis, "+61900000000")
+	xmlMeta.StartTime = Default(xmlMeta.StartTime, "2024-06-15T10:00:00Z")
+	xmlMeta.EndTime = Default(xmlMeta.EndTime, "2024-06-15T10:04:45Z")
+	xmlMeta.Duration = Default(xmlMeta.Duration, 285)
+	xmlMeta.Direction = Default(xmlMeta.Direction, "inbound")
 
 	apiInstance := platformclientv2.NewEventsApiWithConfig(config)
 	ani := "tel:" + xmlMeta.Ani

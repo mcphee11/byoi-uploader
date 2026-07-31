@@ -43,11 +43,11 @@ func main() {
 	logger := slog.New(handler)
 	slog.SetDefault(logger)
 
-	slog.Info("Application started")
+	slog.Info("Application_started")
 	fmt.Println("Application started")
 
 	config, agentID, sourceID, dirPath := cmd.GenesysLogin()
-	slog.Info("Logged In to Genesys Cloud")
+	slog.Info("Logged_In_to_Genesys_Cloud")
 	fmt.Println("Logged In to Genesys Cloud")
 
 	// Only need to get the key once, can be reused for multiple encryptions until it expires
@@ -79,7 +79,7 @@ func main() {
 				fmt.Printf("conversationID: %s error: %s", conversationID, err)
 			} else {
 				fmt.Print(".")
-				slog.Info("success: ", "conversationId", conversationID)
+				slog.Info("success", "conversationId", conversationID)
 			}
 		}
 	}
