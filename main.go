@@ -73,7 +73,7 @@ func main() {
 
 		fileName := entry.Name()
 
-		if strings.Contains(fileName, ".opus") {
+		if strings.HasSuffix(strings.ToLower(fileName), ".opus") {
 			conversationID, err := steps(config, fileName, dirPath, agentID, sourceID, queueID, keyID, pubKeyPEM)
 			if err != nil {
 				fmt.Printf("conversationID: %s error: %s", conversationID, err)
