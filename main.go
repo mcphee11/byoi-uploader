@@ -46,7 +46,7 @@ func main() {
 	slog.Info("Application_started")
 	fmt.Println("Application started")
 
-	config, agentID, sourceID, dirPath := cmd.GenesysLogin()
+	config, agentID, sourceID, queueID, dirPath := cmd.GenesysLogin()
 	slog.Info("Logged_In_to_Genesys_Cloud")
 	fmt.Println("Logged In to Genesys Cloud")
 
@@ -74,7 +74,7 @@ func main() {
 		fileName := entry.Name()
 
 		if strings.Contains(fileName, ".opus") {
-			conversationID, err := steps(config, fileName, dirPath, agentID, sourceID, keyID, pubKeyPEM)
+			conversationID, err := steps(config, fileName, dirPath, agentID, sourceID, queueID, keyID, pubKeyPEM)
 			if err != nil {
 				fmt.Printf("conversationID: %s error: %s", conversationID, err)
 			} else {
@@ -87,8 +87,8 @@ func main() {
 	fmt.Println("\nCongratulations your upload has finished !!!")
 }
 
-func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, sourceID, keyID, pubKeyPEM string) (conversationID string, err error) {
-	conversationID, communicationID, startTimeString, err := cmd.CreateConversation(config, agentID, sourceID, fileName, dirPath)
+func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, sourceID, queueID, keyID, pubKeyPEM string) (conversationID string, err error) {
+	conversationID, communicationID, startTimeString, err := cmd.CreateConversation(config, agentID, sourceID, queueID, fileName, dirPath)
 	if err != nil {
 		slog.Error("Error creating conversation: ", "error", err)
 		return conversationID, err

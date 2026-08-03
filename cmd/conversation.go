@@ -32,7 +32,7 @@ func Default[T comparable](val, def T) T {
 	return val
 }
 
-func CreateConversation(config *platformclientv2.Configuration, agentID, sourceID, fileName, dirPath string) (conID, communicationID, t string, err error) {
+func CreateConversation(config *platformclientv2.Configuration, agentID, sourceID, queueID, fileName, dirPath string) (conID, communicationID, t string, err error) {
 	xmlFile := dirPath + "/" + strings.Split(fileName, ".")[0] + ".xml"
 
 	// read xml metadata file
@@ -73,7 +73,7 @@ func CreateConversation(config *platformclientv2.Configuration, agentID, sourceI
 	// inbound voice call to agent
 	var body platformclientv2.Batchconversationeventrequest
 	if xmlMeta.Direction != "inbound" {
-		body = bodyOutbound(conversationID, externalID, sourceID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis, xmlMeta, now, now10, now20, now60)
+		body = bodyOutbound(conversationID, externalID, sourceID, queueID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis, xmlMeta, now, now10, now20, now60)
 	} else {
 		body = bodyInbound(conversationID, externalID, sourceID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis, xmlMeta, now, now10, now20, now60)
 	}
@@ -176,7 +176,7 @@ func bodyInbound(conversationID, externalID, sourceID, customerCommunicationID, 
 	return body
 }
 
-func bodyOutbound(conversationID, externalID, sourceID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis string, xmlMeta AppConfig, now, now10, now20, now60 time.Time) platformclientv2.Batchconversationeventrequest {
+func bodyOutbound(conversationID, externalID, sourceID, queueID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis string, xmlMeta AppConfig, now, now10, now20, now60 time.Time) platformclientv2.Batchconversationeventrequest {
 	body := platformclientv2.Batchconversationeventrequest{
 		UserEstablishedEvents: &[]platformclientv2.Userestablishedevent{
 			{
@@ -201,6 +201,7 @@ func bodyOutbound(conversationID, externalID, sourceID, customerCommunicationID,
 					InteractionId: platformclientv2.String(conversationID),
 					TagId:         platformclientv2.String(externalID),
 				},
+				QueueId: platformclientv2.String(queueID),
 				EventId: platformclientv2.String(generateUUID()),
 			},
 		},
