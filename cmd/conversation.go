@@ -66,6 +66,7 @@ func CreateConversation(config *platformclientv2.Configuration, agentID, sourceI
 
 	now := time.Now().UTC()
 	now = now.Add(-24 * time.Hour) // set the base time to 24 hours ago to ensure all events are in the past
+	now5 := now.Add(500 * time.Millisecond)
 	now10 := now.Add(1 * time.Second)
 	now20 := now.Add(2 * time.Second)
 	now60 := now.Add((time.Duration(xmlMeta.Duration) - 3) * time.Second)
@@ -75,7 +76,7 @@ func CreateConversation(config *platformclientv2.Configuration, agentID, sourceI
 	if xmlMeta.Direction != "inbound" {
 		body = bodyOutbound(conversationID, externalID, sourceID, queueID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis, xmlMeta, now, now10, now20, now60)
 	} else {
-		body = bodyInbound(conversationID, externalID, sourceID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis, xmlMeta, now, now10, now20, now60)
+		body = bodyInbound(conversationID, externalID, sourceID, queueID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis, xmlMeta, now, now5, now10, now20, now60)
 	}
 
 	_, _, err = apiInstance.PostEventsConversations(body)
@@ -86,7 +87,9 @@ func CreateConversation(config *platformclientv2.Configuration, agentID, sourceI
 	}
 }
 
-func bodyInbound(conversationID, externalID, sourceID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis string, xmlMeta AppConfig, now, now10, now20, now60 time.Time) platformclientv2.Batchconversationeventrequest {
+func bodyInbound(conversationID, externalID, sourceID, queueID, customerCommunicationID, agentID, agentCommunicationID, ani, dnis string, xmlMeta AppConfig, now, now5, now10, now20, now60 time.Time) platformclientv2.Batchconversationeventrequest {
+	acdCommunicationID := generateUUID()
+
 	body := platformclientv2.Batchconversationeventrequest{
 		ExternalEstablishedEvents: &[]platformclientv2.Externalestablishedevent{
 			{
@@ -116,6 +119,28 @@ func bodyInbound(conversationID, externalID, sourceID, customerCommunicationID, 
 				EventId: platformclientv2.String(generateUUID()),
 			},
 		},
+		RoutingEstablishedEvents: &[]platformclientv2.Routingestablishedevent{
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(acdCommunicationID),
+				EventDateTime:   &now5,
+				QueueId:         platformclientv2.String(queueID),
+				InitialConfiguration: &platformclientv2.Initialconfiguration{
+					AudioState: &platformclientv2.Audiostate{
+						CanHear:  platformclientv2.Bool(true),
+						CanSpeak: platformclientv2.Bool(true),
+					},
+					Alerting:  platformclientv2.Bool(true),
+					Inbound:   platformclientv2.Bool(true),
+					InvitedBy: platformclientv2.String(customerCommunicationID),
+				},
+				SourceConfiguration: &platformclientv2.Sourceconfiguration{
+					SourceId:      platformclientv2.String(sourceID),
+					InteractionId: platformclientv2.String(conversationID),
+				},
+				EventId: platformclientv2.String(generateUUID()),
+			},
+		},
 		UserEstablishedEvents: &[]platformclientv2.Userestablishedevent{
 			{
 				ConversationId:  platformclientv2.String(conversationID),
@@ -132,7 +157,7 @@ func bodyInbound(conversationID, externalID, sourceID, customerCommunicationID, 
 					},
 					Alerting:  platformclientv2.Bool(true),
 					Inbound:   platformclientv2.Bool(true),
-					InvitedBy: platformclientv2.String(customerCommunicationID),
+					InvitedBy: platformclientv2.String(acdCommunicationID),
 				},
 				SourceConfiguration: &platformclientv2.Sourceconfiguration{
 					SourceId:      platformclientv2.String(sourceID),
@@ -143,6 +168,12 @@ func bodyInbound(conversationID, externalID, sourceID, customerCommunicationID, 
 			},
 		},
 		CommunicationAnsweredEvents: &[]platformclientv2.Communicationansweredevent{
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(acdCommunicationID),
+				EventDateTime:   &now5,
+				EventId:         platformclientv2.String(generateUUID()),
+			},
 			{
 				ConversationId:  platformclientv2.String(conversationID),
 				CommunicationId: platformclientv2.String(agentCommunicationID),
@@ -157,6 +188,13 @@ func bodyInbound(conversationID, externalID, sourceID, customerCommunicationID, 
 			},
 		},
 		CommunicationEndedEvents: &[]platformclientv2.Communicationendedevent{
+			{
+				ConversationId:  platformclientv2.String(conversationID),
+				CommunicationId: platformclientv2.String(acdCommunicationID),
+				EventDateTime:   &now20,
+				DisconnectType:  platformclientv2.String("Self"),
+				EventId:         platformclientv2.String(generateUUID()),
+			},
 			{
 				ConversationId:  platformclientv2.String(conversationID),
 				CommunicationId: platformclientv2.String(customerCommunicationID),
