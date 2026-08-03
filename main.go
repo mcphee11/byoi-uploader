@@ -46,9 +46,13 @@ func main() {
 	slog.Info("Application_started")
 	fmt.Println("Application started")
 
-	config, agentID, sourceID, queueID, dirPath := cmd.GenesysLogin()
+	config, agentID, sourceID, queueID, dirPath, programID := cmd.GenesysLogin()
 	slog.Info("Logged_In_to_Genesys_Cloud")
 	fmt.Println("Logged In to Genesys Cloud")
+	if programID == "" {
+		slog.Warn("No_programId_provided")
+		fmt.Println("No programId provided, so interactions will not be transcribed")
+	}
 
 	// Only need to get the key once, can be reused for multiple encryptions until it expires
 	keyID, pubKeyPEM, err := getKey(config)
@@ -74,7 +78,7 @@ func main() {
 		fileName := entry.Name()
 
 		if strings.HasSuffix(strings.ToLower(fileName), ".opus") {
-			conversationID, err := steps(config, fileName, dirPath, agentID, sourceID, queueID, keyID, pubKeyPEM)
+			conversationID, err := steps(config, fileName, dirPath, agentID, sourceID, queueID, programID, keyID, pubKeyPEM)
 			if err != nil {
 				fmt.Printf("conversationID: %s error: %s", conversationID, err)
 			} else {
@@ -87,7 +91,7 @@ func main() {
 	fmt.Println("\nCongratulations your upload has finished !!!")
 }
 
-func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, sourceID, queueID, keyID, pubKeyPEM string) (conversationID string, err error) {
+func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, sourceID, queueID, programID, keyID, pubKeyPEM string) (conversationID string, err error) {
 	conversationID, communicationID, startTimeString, err := cmd.CreateConversation(config, agentID, sourceID, queueID, fileName, dirPath)
 	if err != nil {
 		slog.Error("Error creating conversation: ", "error", err)
@@ -104,7 +108,7 @@ func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, s
 		slog.Debug("File encrypted successfully", "conversationId", conversationID)
 	}
 
-	metaDataBytes, metaDataErr := createMetaDataFile(conversationID, communicationID, fileName+".bin", "VOICE", "audio/opus", 2, startTimeString)
+	metaDataBytes, metaDataErr := createMetaDataFile(conversationID, communicationID, fileName+".bin", "VOICE", "audio/opus", 2, startTimeString, programID)
 	if metaDataErr != nil {
 		slog.Error("Error creating metadata file: ", "error", metaDataErr)
 		return conversationID, err
@@ -219,15 +223,37 @@ func getKey(config *platformclientv2.Configuration) (key, pem string, err error)
 	return keyID, pubKeyPEM, nil
 }
 
-func createMetaDataFile(conversationID, communicationID, recording, mediaType, recordingType string, audioChannels int, startTime string) (metaDataBytes []byte, err error) {
-	data := cmd.Metadata{
-		ConversationID:  conversationID,
-		CommunicationID: communicationID,
-		Recording:       recording,
-		MediaType:       mediaType,
-		RecordingType:   recordingType,
-		AudioChannels:   audioChannels,
-		StartTime:       startTime,
+func createMetaDataFile(conversationID, communicationID, recording, mediaType, recordingType string, audioChannels int, startTime, programID string) (metaDataBytes []byte, err error) {
+	var data cmd.Metadata
+
+	if programID != "" {
+		data = cmd.Metadata{
+			ConversationID:  conversationID,
+			CommunicationID: communicationID,
+			Recording:       recording,
+			MediaType:       mediaType,
+			RecordingType:   recordingType,
+			AudioChannels:   audioChannels,
+			StartTime:       startTime,
+			Events: []cmd.Events{
+				{
+					Timestamp: "PT0S",
+					Dialect:   "en-AU",
+					ProgramID: programID,
+				},
+			},
+		}
+
+	} else {
+		data = cmd.Metadata{
+			ConversationID:  conversationID,
+			CommunicationID: communicationID,
+			Recording:       recording,
+			MediaType:       mediaType,
+			RecordingType:   recordingType,
+			AudioChannels:   audioChannels,
+			StartTime:       startTime,
+		}
 	}
 	fileBytes, err := json.MarshalIndent(data, "", "    ")
 	if err != nil {

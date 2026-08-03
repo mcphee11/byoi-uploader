@@ -2,13 +2,20 @@
 package cmd
 
 type Metadata struct {
-	ConversationID  string `json:"conversationId"`
-	CommunicationID string `json:"communicationId"`
-	Recording       string `json:"recording"`
-	MediaType       string `json:"mediaType"`
-	RecordingType   string `json:"recordingType"`
-	AudioChannels   int    `json:"audioChannels"`
-	StartTime       string `json:"startTime"`
+	ConversationID  string   `json:"conversationId"`
+	CommunicationID string   `json:"communicationId"`
+	Recording       string   `json:"recording"`
+	MediaType       string   `json:"mediaType"`
+	RecordingType   string   `json:"recordingType"`
+	AudioChannels   int      `json:"audioChannels"`
+	StartTime       string   `json:"startTime"`
+	Events          []Events `json:"events,omitempty"`
+}
+
+type Events struct {
+	Timestamp string `json:"timestamp"`
+	Dialect   string `json:"dialect"`
+	ProgramID string `json:"programId"`
 }
 
 type AppConfig struct {
