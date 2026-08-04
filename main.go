@@ -75,6 +75,11 @@ func main() {
 		return
 	}
 
+	// create shared http.Client to reduce load
+	httpClient := &http.Client{
+		Timeout: 90 * time.Second,
+	}
+
 	fmt.Print("Running... ")
 
 	// Walk through the directory and process each .opus file
@@ -95,7 +100,7 @@ func main() {
 		fileName := d.Name()
 
 		if strings.HasSuffix(strings.ToLower(fileName), ".opus") {
-			conversationID, err := steps(config, fileName, dirPath, agentID, sourceID, queueID, programID, language, cert)
+			conversationID, err := steps(config, fileName, dirPath, agentID, sourceID, queueID, programID, language, cert, httpClient)
 			if err != nil {
 				slog.Error("Error_processing_file", "fileName", fileName, "conversationID", conversationID, "error", err)
 				fmt.Printf("\nerror on conversationID: %s\n", conversationID)
@@ -117,7 +122,7 @@ func main() {
 	fmt.Println("\nCongratulations your upload has finished !!!")
 }
 
-func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, sourceID, queueID, programID, language string, cert *x509.Certificate) (conversationID string, err error) {
+func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, sourceID, queueID, programID, language string, cert *x509.Certificate, httpClient *http.Client) (conversationID string, err error) {
 	conversationID, communicationID, startTimeString, err := cmd.CreateConversation(config, agentID, sourceID, queueID, fileName, dirPath)
 	if err != nil {
 		slog.Error("Error_creating_conversation: ", "error", err)
@@ -150,7 +155,7 @@ func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, s
 		slog.Debug("Upload_URL_recieved", "conversationId", conversationID)
 	}
 
-	err = createZipAndUpload(url, headers, encryptedRecordingBytes, metaDataBytes, fileName)
+	err = createZipAndUpload(httpClient, url, headers, encryptedRecordingBytes, metaDataBytes, fileName)
 	if err != nil {
 		slog.Error("Error_creating_zip_and_uploading: ", "error", err)
 		return conversationID, err
@@ -292,7 +297,7 @@ func createMetaDataFile(conversationID, communicationID, recording, mediaType, r
 	return fileBytes, nil
 }
 
-func createZipAndUpload(url string, headers *map[string]string, encryptedRecordingBytes, metaDataBytes []byte, fileName string) error {
+func createZipAndUpload(httpClient *http.Client, url string, headers *map[string]string, encryptedRecordingBytes, metaDataBytes []byte, fileName string) error {
 	var buf bytes.Buffer
 
 	zipWriter := zip.NewWriter(&buf)
@@ -328,8 +333,7 @@ func createZipAndUpload(url string, headers *map[string]string, encryptedRecordi
 		req.Header.Set(key, value)
 	}
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to execute upload request: %w", err)
 	}
