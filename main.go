@@ -167,11 +167,12 @@ func generateDummyCertificate(keyID, pubKeyPEM string) (*x509.Certificate, error
 
 	dummyPriv, _ := rsa.GenerateKey(rand.Reader, 2048)
 
+	// Added a longer validity period for the dummy certificate to ensure it doesn't expire during uploads over months or years.
 	template := &x509.Certificate{
 		SerialNumber:          serialNum,
 		Subject:               pkix.Name{CommonName: "Genesys Recording"},
-		NotBefore:             time.Now().Add(-1 * time.Hour),
-		NotAfter:              time.Now().Add(24 * time.Hour),
+		NotBefore:             time.Now().AddDate(-10, 0, 0),
+		NotAfter:              time.Now().AddDate(100, 0, 0),
 		BasicConstraintsValid: true,
 	}
 
