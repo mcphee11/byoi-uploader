@@ -11,10 +11,12 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math/big"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -60,7 +62,7 @@ func main() {
 	// Only need to get the key once, can be reused for multiple encryptions until it expires
 	keyID, pubKeyPEM, err := getKey(config)
 	if err != nil {
-		slog.Error("Error getting key: ", "error", err)
+		slog.Error("Error_getting_key: ", "error", err)
 		fmt.Println("Error getting key")
 		return
 	}
@@ -68,36 +70,48 @@ func main() {
 	// Only need to generate a dummy certificate once, can be reused for multiple encryptions until it expires
 	cert, err := generateDummyCertificate(keyID, pubKeyPEM)
 	if err != nil {
-		slog.Error("Error generating dummy certificate: ", "error", err)
+		slog.Error("Error_generating_dummy_certificate: ", "error", err)
 		fmt.Println("Error generating dummy certificate")
 		return
 	}
 
 	fmt.Print("Running... ")
 
-	// getting all files in the dirPath provided
-	entries, err := os.ReadDir(dirPath)
-	if err != nil {
-		slog.Error("failed to read directory: ", "error", err)
-		panic("failed to read directory")
-	}
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
+	// Walk through the directory and process each .opus file
+	err = filepath.WalkDir(dirPath, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			slog.Error("Error_accessing_path", "path", path, "error", err)
+			return nil // Returning nil keeps the walk going; return err to stop completely
 		}
 
-		fileName := entry.Name()
+		// Skip subdirectories
+		if d.IsDir() {
+			if path != dirPath {
+				return filepath.SkipDir // Skips scanning inside subdirectories
+			}
+			return nil
+		}
+
+		fileName := d.Name()
 
 		if strings.HasSuffix(strings.ToLower(fileName), ".opus") {
 			conversationID, err := steps(config, fileName, dirPath, agentID, sourceID, queueID, programID, language, cert)
 			if err != nil {
-				fmt.Printf("conversationID: %s error: %s", conversationID, err)
+				slog.Error("Error_processing_file", "fileName", fileName, "conversationID", conversationID, "error", err)
+				fmt.Printf("\nerror on conversationID: %s\n", conversationID)
 			} else {
 				fmt.Print(".")
 				slog.Info("success", "conversationId", conversationID)
 			}
 		}
+
+		return nil
+	})
+
+	if err != nil {
+		slog.Error("failed_during_directory_walk", "error", err)
+		fmt.Println("Error walking directory:", err)
+		os.Exit(1)
 	}
 
 	fmt.Println("\nCongratulations your upload has finished !!!")
@@ -106,42 +120,42 @@ func main() {
 func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, sourceID, queueID, programID, language string, cert *x509.Certificate) (conversationID string, err error) {
 	conversationID, communicationID, startTimeString, err := cmd.CreateConversation(config, agentID, sourceID, queueID, fileName, dirPath)
 	if err != nil {
-		slog.Error("Error creating conversation: ", "error", err)
+		slog.Error("Error_creating_conversation: ", "error", err)
 		return conversationID, err
 	} else {
-		slog.Debug("Conversation created successfully", "conversationId", conversationID)
+		slog.Debug("Conversation_created_successfully", "conversationId", conversationID)
 	}
 
 	encryptedRecordingBytes, err := encryptFile(cert, dirPath+"/"+fileName)
 	if err != nil {
-		slog.Error("Error encrypting file: ", "error", err)
+		slog.Error("Error_encrypting_file: ", "error", err)
 		return conversationID, err
 	} else {
-		slog.Debug("File encrypted successfully", "conversationId", conversationID)
+		slog.Debug("File_encrypted_successfully", "conversationId", conversationID)
 	}
 
 	metaDataBytes, metaDataErr := createMetaDataFile(conversationID, communicationID, fileName+".bin", "VOICE", "audio/opus", 2, startTimeString, programID, language)
 	if metaDataErr != nil {
-		slog.Error("Error creating metadata file: ", "error", metaDataErr)
+		slog.Error("Error_creating_metadata_file: ", "error", metaDataErr)
 		return conversationID, err
 	} else {
-		slog.Debug("Metadata file created successfully", "conversationId", conversationID)
+		slog.Debug("Metadata_file_created_successfully", "conversationId", conversationID)
 	}
 
 	url, headers, err := getUploadURL(config, fileName)
 	if err != nil {
-		slog.Error("Error getting upload URL: ", "error", err)
+		slog.Error("Error_getting_upload_URL: ", "error", err)
 		return conversationID, err
 	} else {
-		slog.Debug("Upload URL recieved", "conversationId", conversationID)
+		slog.Debug("Upload_URL_recieved", "conversationId", conversationID)
 	}
 
 	err = createZipAndUpload(url, headers, encryptedRecordingBytes, metaDataBytes, fileName)
 	if err != nil {
-		slog.Error("Error creating zip and uploading: ", "error", err)
+		slog.Error("Error_creating_zip_and_uploading: ", "error", err)
 		return conversationID, err
 	} else {
-		slog.Debug("Zip file created and uploaded successfully", "conversationId", conversationID)
+		slog.Debug("Zip_file_created_and_uploaded_successfully", "conversationId", conversationID)
 	}
 	return conversationID, err
 }
