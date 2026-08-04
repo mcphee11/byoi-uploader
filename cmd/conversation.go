@@ -4,10 +4,12 @@ import (
 	"crypto/rand"
 	"encoding/xml"
 	"fmt"
-	"github.com/mypurecloud/platform-client-sdk-go/v180/platformclientv2"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mypurecloud/platform-client-sdk-go/v180/platformclientv2"
 )
 
 func generateUUID() string {
@@ -33,19 +35,19 @@ func Default[T comparable](val, def T) T {
 }
 
 func CreateConversation(config *platformclientv2.Configuration, agentID, sourceID, queueID, fileName, dirPath string) (conID, communicationID, t string, err error) {
-	xmlFile := dirPath + "/" + strings.Split(fileName, ".")[0] + ".xml"
+	xmlFile := filepath.Join(dirPath, strings.TrimSuffix(fileName, filepath.Ext(fileName))+".xml")
 
 	// read xml metadata file
 	xmlData, err := os.ReadFile(xmlFile)
 	if err != nil {
 		fmt.Printf("Error reading file: %v\n", err)
-		return
+		return "", "", "", err
 	}
 
 	var xmlMeta AppConfig
 	if err = xml.Unmarshal(xmlData, &xmlMeta); err != nil {
 		fmt.Printf("Error unmarshaling XML: %v\n", err)
-		return
+		return "", "", "", err
 	}
 
 	// set defaults in case they are not found in the xml
