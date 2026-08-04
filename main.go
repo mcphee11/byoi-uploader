@@ -126,7 +126,7 @@ func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, s
 		slog.Debug("Conversation_created_successfully", "conversationId", conversationID)
 	}
 
-	encryptedRecordingBytes, err := encryptFile(cert, dirPath+"/"+fileName)
+	encryptedRecordingBytes, err := encryptFile(cert, filepath.Join(dirPath, fileName))
 	if err != nil {
 		slog.Error("Error_encrypting_file: ", "error", err)
 		return conversationID, err
