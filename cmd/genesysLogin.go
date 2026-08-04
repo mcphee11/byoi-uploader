@@ -11,35 +11,42 @@ import (
 func GenesysLogin() (config *platformclientv2.Configuration, agentID, sourceID, queueID, dirPath, programID, language string) {
 	region := os.Getenv("region")
 	if region == "" {
-		panic("REGION not set")
+		fmt.Println("REGION not set")
+		os.Exit(1)
 	}
 	clientID := os.Getenv("clientId")
 	if clientID == "" {
-		panic("clientId not set")
+		fmt.Println("clientId not set")
+		os.Exit(1)
 	}
 	secret := os.Getenv("secret")
 	if secret == "" {
-		panic("secret not set")
+		fmt.Println("secret not set")
+		os.Exit(1)
 	}
 
 	agentIDr := os.Getenv("agentId")
 	if agentIDr == "" {
-		panic("agentId not set")
+		fmt.Println("agentId not set")
+		os.Exit(1)
 	}
 
 	sourceIDr := os.Getenv("sourceId")
 	if sourceIDr == "" {
-		panic("sourceId not set")
+		fmt.Println("sourceId not set")
+		os.Exit(1)
 	}
 
 	queueIDr := os.Getenv("queueId")
 	if queueIDr == "" {
-		panic("queueId not set")
+		fmt.Println("queueId not set")
+		os.Exit(1)
 	}
 
 	dirPathr := os.Getenv("dirPath")
 	if dirPathr == "" {
-		panic("dirPath not set")
+		fmt.Println("dirPath not set")
+		os.Exit(1)
 	}
 
 	// optional topicId for publishing messages to a Genesys Cloud topic
@@ -48,7 +55,8 @@ func GenesysLogin() (config *platformclientv2.Configuration, agentID, sourceID, 
 	if programIDr != "" {
 		languager = os.Getenv("language")
 		if languager == "" {
-			panic("language not set")
+			fmt.Println("language not set")
+			os.Exit(1)
 		}
 	}
 
