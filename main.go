@@ -61,6 +61,15 @@ func main() {
 	keyID, pubKeyPEM, err := getKey(config)
 	if err != nil {
 		slog.Error("Error getting key: ", "error", err)
+		fmt.Println("Error getting key")
+		return
+	}
+
+	// Only need to generate a dummy certificate once, can be reused for multiple encryptions until it expires
+	cert, err := generateDummyCertificate(keyID, pubKeyPEM)
+	if err != nil {
+		slog.Error("Error generating dummy certificate: ", "error", err)
+		fmt.Println("Error generating dummy certificate")
 		return
 	}
 
@@ -81,7 +90,7 @@ func main() {
 		fileName := entry.Name()
 
 		if strings.HasSuffix(strings.ToLower(fileName), ".opus") {
-			conversationID, err := steps(config, fileName, dirPath, agentID, sourceID, queueID, programID, language, keyID, pubKeyPEM)
+			conversationID, err := steps(config, fileName, dirPath, agentID, sourceID, queueID, programID, language, cert)
 			if err != nil {
 				fmt.Printf("conversationID: %s error: %s", conversationID, err)
 			} else {
@@ -94,7 +103,7 @@ func main() {
 	fmt.Println("\nCongratulations your upload has finished !!!")
 }
 
-func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, sourceID, queueID, programID, language, keyID, pubKeyPEM string) (conversationID string, err error) {
+func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, sourceID, queueID, programID, language string, cert *x509.Certificate) (conversationID string, err error) {
 	conversationID, communicationID, startTimeString, err := cmd.CreateConversation(config, agentID, sourceID, queueID, fileName, dirPath)
 	if err != nil {
 		slog.Error("Error creating conversation: ", "error", err)
@@ -103,7 +112,7 @@ func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, s
 		slog.Debug("Conversation created successfully", "conversationId", conversationID)
 	}
 
-	encryptedRecordingBytes, err := encryptFile(keyID, pubKeyPEM, dirPath+"/"+fileName)
+	encryptedRecordingBytes, err := encryptFile(cert, dirPath+"/"+fileName)
 	if err != nil {
 		slog.Error("Error encrypting file: ", "error", err)
 		return conversationID, err
@@ -137,7 +146,7 @@ func steps(config *platformclientv2.Configuration, fileName, dirPath, agentID, s
 	return conversationID, err
 }
 
-func encryptFile(keyID, pubKeyPEM, inputFile string) (encryptedRecordingBytes []byte, err error) {
+func generateDummyCertificate(keyID, pubKeyPEM string) (*x509.Certificate, error) {
 	cleanKeyID := strings.ReplaceAll(keyID, "-", "")
 	serialHex := "00" + cleanKeyID
 	serialNum := new(big.Int)
@@ -174,7 +183,10 @@ func encryptFile(keyID, pubKeyPEM, inputFile string) (encryptedRecordingBytes []
 	cert, _ := x509.ParseCertificate(certDER)
 
 	cert.PublicKey = genesysPubKey
+	return cert, nil
+}
 
+func encryptFile(cert *x509.Certificate, inputFile string) (encryptedRecordingBytes []byte, err error) {
 	content, err := os.ReadFile(inputFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read file: %v", err)
