@@ -3,12 +3,14 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -16,8 +18,10 @@ import (
 	"math/big"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mcphee11/byoi-uploader/cmd"
@@ -27,6 +31,25 @@ import (
 )
 
 func main() {
+	fmt.Println(`
+	8888888      888888                 8   8   8                   
+	8  8  8 eeee 8    8 e   e eeee eeee 8   8   8 eeeee eeeee  eeee 
+	8  8  8 8  8 8eeee8 8   8 8    8    8   8   8 8   8 8   8  8    
+	8  8  8 8    8      8eee8 8eee 8eee 8   8   8 8eee8 8eee8e 8eee 
+	8  8  8 8    8      8   8 8    8    8   8   8 8   8 8    8 8   
+	8  8  8 8ee8 8      8   8 8eee 8eee 8eee8eee8 8   8 8    8 8eee 
+																																 `)
+
+	clearDB := flag.String("clearDB", "", "Clears out the state database and exits")
+	version := flag.Bool("version", false, "Version of McPheeWare CLI")
+
+	flag.Parse()
+
+	if *version {
+		fmt.Println("version: 0.0.1")
+		os.Exit(0)
+	}
+
 	level := os.Getenv("logLevel")
 	logLevel := slog.LevelInfo
 	if level == "Debug" {
@@ -45,8 +68,30 @@ func main() {
 	logger := slog.New(handler)
 	slog.SetDefault(logger)
 
+	// Handle graceful shutdown on interrupt signals
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Open / Create the bbolt State Database to allow for resuming uploads if the process is interrupted
+	stateDB, err := cmd.InitDB("byoi_uploader_state.db")
+	if err != nil {
+		slog.Error("Failed_to_init_state_db", "error", err)
+		fmt.Println("Failed to initialize state database:", err)
+		os.Exit(1)
+	}
+	defer stateDB.Close()
+
 	slog.Info("Application_started")
 	fmt.Println("Application started")
+
+	if *clearDB == "true" {
+		slog.Warn("byoiDBClearing")
+		fmt.Println("Clearing the byoiUploader DB")
+		cmd.DeleteDatabaseContents(stateDB)
+		slog.Warn("byoiDBCleared")
+		fmt.Println("byoiUploader DB cleared")
+		os.Exit(0)
+	}
 
 	config, agentID, sourceID, queueID, dirPath, programID, language := cmd.GenesysLogin()
 	slog.Info("Logged_In_to_Genesys_Cloud")
@@ -89,6 +134,14 @@ func main() {
 			return nil // Returning nil keeps the walk going; return err to stop completely
 		}
 
+		select {
+		case <-ctx.Done():
+			fmt.Println("\nStop signal received. Gracefully exiting...")
+			slog.Warn("Stop_signal_received")
+			return filepath.SkipAll // Stops walking remaining files
+		default:
+		}
+
 		// Skip subdirectories
 		if d.IsDir() {
 			if path != dirPath {
@@ -100,11 +153,20 @@ func main() {
 		fileName := d.Name()
 
 		if strings.HasSuffix(strings.ToLower(fileName), ".opus") {
+			if cmd.IsFileProcessed(stateDB, fileName) {
+				slog.Debug("Skipping_already_processed_file", "fileName", fileName)
+				fmt.Print(",")
+				return nil
+			}
+
 			conversationID, err := steps(config, fileName, dirPath, agentID, sourceID, queueID, programID, language, cert, httpClient)
 			if err != nil {
 				slog.Error("Error_processing_file", "fileName", fileName, "conversationID", conversationID, "error", err)
 				fmt.Printf("\nerror on conversationID: %s\n", conversationID)
 			} else {
+				if err := cmd.MarkFileProcessed(stateDB, fileName, conversationID); err != nil {
+					slog.Error("Error_saving_checkpoint", "fileName", fileName, "error", err)
+				}
 				fmt.Print(".")
 				slog.Info("success", "conversationId", conversationID)
 			}

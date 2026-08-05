@@ -35,3 +35,4 @@ recordings/*
 recording.*
 metadata.json
 logging*
+byoi_uploader_state.db
