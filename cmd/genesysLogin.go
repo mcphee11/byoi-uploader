@@ -5,7 +5,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/mypurecloud/platform-client-sdk-go/v180/platformclientv2"
+	"github.com/mypurecloud/platform-client-sdk-go/v195/platformclientv2"
 )
 
 func GenesysLogin() (config *platformclientv2.Configuration, agentID, sourceID, queueID, dirPath, programID, language string) {

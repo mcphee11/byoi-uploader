@@ -27,7 +27,7 @@ import (
 	"github.com/mcphee11/byoi-uploader/cmd"
 	"github.com/smallstep/pkcs7"
 
-	"github.com/mypurecloud/platform-client-sdk-go/v180/platformclientv2"
+	"github.com/mypurecloud/platform-client-sdk-go/v195/platformclientv2"
 )
 
 func main() {
