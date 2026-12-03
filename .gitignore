@@ -34,5 +34,5 @@ go.work.sum
 recordings/*
 recording.*
 metadata.json
-logging*
+/logging*
 byoi_uploader_state.db
