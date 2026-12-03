@@ -41,12 +41,22 @@ func main() {
 																																 `)
 
 	clearDB := flag.String("clearDB", "", "Clears out the state database and exits")
-	version := flag.Bool("version", false, "Version of McPheeWare CLI")
+	version := flag.Bool("version", false, "Version of byoi-uploader CLI")
 
 	flag.Parse()
 
 	if *version {
-		fmt.Println("version: 0.0.1")
+		currentVersion := cmd.GetVersion()
+		laterVersion, newerVersion, err := cmd.CheckForNewerVersion(currentVersion)
+		if err != nil {
+			fmt.Println(currentVersion + " (update check failed)\n")
+		} else {
+			if laterVersion {
+				fmt.Printf("%s - Newer version: %s. Update with: go install github.com/mcphee11/byoi-uploader@latest\n", currentVersion, newerVersion)
+			} else {
+				fmt.Println(currentVersion + " (up to date)")
+			}
+		}
 		os.Exit(0)
 	}
 
